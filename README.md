@@ -26,7 +26,7 @@ app/
   settings.py       variables de entorno del servicio
   agents/ tools/ data/ state.py config.py     sistema multi-agente del módulo 6
 scripts/            load_test.py · phoenix_report.py · capture_screenshots.py
-tests/              56 pruebas (modelo guionado + fakeredis, sin costo ni red)
+tests/              57 pruebas (modelo guionado + fakeredis, sin costo ni red)
 screenshots/        evidencia del dashboard de Phoenix
 docker-compose.yml  redis-stack + phoenix + api + worker
 ```
@@ -82,7 +82,7 @@ graph TD;
 Requisitos: Python 3.12+, Docker y una `OPENAI_API_KEY`.
 
 ```powershell
-git clone <este-repo>; cd <este-repo>
+git clone git@github.com:Krin2/coderhouse-entrega-7.git; cd coderhouse-entrega-7
 copy .env.example .env        # completar OPENAI_API_KEY
 ```
 
@@ -139,6 +139,23 @@ Aprobar un job que no está en `WAITING_APPROVAL` responde `409`, así que una d
 
 Cualquier excepción del agente (clave inválida, cuota, error de herramienta, timeout de `JOB_TIMEOUT_SECONDS`) deja el job en **`FAILED`** con el error en el campo `error`; el polling siempre termina. Si el worker muere a mitad de un job, el latido (`job:{id}:lease`) expira y `GET /tasks/{id}` lo pasa a `FAILED`.
 
+### Persistencia: checkpoints en Redis
+
+Los checkpoints de LangGraph se guardan en Redis (`AsyncRedisSaver`, claves `checkpoint:*` y `checkpoint_write:*`, con `thread_id` = `job_id`), no en la memoria del worker. Por eso un job pausado en `WAITING_APPROVAL` sobrevive a un reinicio:
+
+```powershell
+# 1. lanzar un job que pida una orden y esperar a WAITING_APPROVAL (ver "Flujo con aprobación humana")
+docker exec entrega-07-redis-1 redis-cli --scan --pattern "*<job_id>*"   # checkpoint:<job_id>:..., checkpoint_write:<job_id>:...
+# 2. reiniciar el worker: el estado de la pausa no está en su memoria
+docker compose restart worker
+# 3. aprobar: otro proceso del worker reanuda desde el checkpoint y el job termina en DONE con la orden emitida
+Invoke-RestMethod -Method Post "http://localhost:8000/tasks/<job_id>/approve" -ContentType 'application/json' -Body '{"approved": true}'
+```
+
+Se comprobó así con el LLM real: el job se pausó, se reinició el contenedor del worker, se aprobó y terminó en `DONE`.
+
+**Vida de los checkpoints.** Tienen un TTL (`CHECKPOINT_TTL_MINUTES`, por defecto 1440 = 24 h, con renovación al leer) para que no se acumulen en Redis. Es también el **plazo máximo para aprobar** un job pausado: pasado ese tiempo el checkpoint expira y ya no se puede reanudar. El estado del job (`job:{id}`) tiene su propio TTL, `JOB_TTL_SECONDS`.
+
 ## Prueba de carga: 5 peticiones concurrentes
 
 Con la API y el worker corriendo (el worker procesa hasta `WORKER_CONCURRENCY=5` jobs a la vez):
@@ -162,6 +179,8 @@ Las capturas se regeneran con `scripts/capture_screenshots.py` (opcional: `pip i
 | Costo total de las 5 ejecuciones | 0,0130 USD (86 391 tokens: 74 340 de entrada, 12 051 de salida) |
 | **Costo por ejecución** | **0,0026 USD** |
 
+> **Sobre el redondeo en las capturas:** la interfaz de Phoenix redondea los costos pequeños. En las capturas el costo de cada traza y de cada llamada al LLM aparece como `<$0.01`, y el total de la corrida como `$0.01`. Los valores de esta tabla (0,0130 USD en total, 0,0026 USD por ejecución) son los que calcula Phoenix sin redondear; se leen de su API con `scripts/phoenix_report.py`.
+
 | Nodo | Llamadas al LLM | Tokens | % |
 |---|---:|---:|---:|
 | `analyst` | 14 | 34 828 | 40,3 % |
@@ -181,12 +200,12 @@ Las capturas se regeneran con `scripts/capture_screenshots.py` (opcional: `pip i
 
 | Archivo | Qué muestra |
 |---|---|
-| `01-trazas-latencia-costo.png` | Las 5 trazas, con latencia, tokens y costo por ejecución, y el gráfico de percentiles |
+| `01-trazas-latencia-costo.png` | Las 5 trazas, con latencia, tokens y costo por ejecución (redondeado a `<$0.01` por la interfaz), y el gráfico de percentiles |
 | `02-traza-detalle-nodos.png` | Traza de la ejecución más lenta: árbol supervisor → research → analyst → …, con latencia, tokens y costo de cada llamada |
 | `03-sesiones-por-job.png` | Una sesión de Phoenix por job (`session.id` = `job_id`) |
 | `04-metricas-latencia-p95.png` | Metrics: latencia p50 / p75 / p90 / **p95** / p99 / max de la corrida |
-| `05-metricas-costo.png` | Metrics: costo y tokens por modelo (`gpt-6-luna`) |
-| `06-spans-llm-modelo-costo.png` | Llamadas al LLM con el modelo y el costo total que calcula Phoenix |
+| `05-metricas-costo.png` | Metrics: costo y tokens por modelo (`gpt-6-luna`); el tooltip del costo también está redondeado (`<$0.01`) |
+| `06-spans-llm-modelo-costo.png` | Llamadas al LLM con el modelo y el costo total que calcula Phoenix (`$0.01`, redondeado) |
 | `07-hitl-reanudacion-aprobada.png` | Traza de un job con aprobación humana: el grafo reanuda y ejecuta `execute_action` |
 | `load_test.json` | Salida del script de carga (latencias medidas por el cliente) |
 

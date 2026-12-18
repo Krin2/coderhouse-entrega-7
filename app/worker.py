@@ -129,7 +129,8 @@ async def main() -> None:
 
     redis = Redis.from_url(settings.redis_url, decode_responses=True)
     store = JobStore(redis, settings.job_ttl_seconds, settings.lease_seconds)
-    async with AsyncRedisSaver.from_conn_string(settings.redis_url) as saver:
+    ttl = {"default_ttl": settings.checkpoint_ttl_minutes, "refresh_on_read": True}
+    async with AsyncRedisSaver.from_conn_string(settings.redis_url, ttl=ttl) as saver:
         await saver.asetup()
         graph = build_graph(checkpointer=saver)
         logger.info("Worker listo (concurrencia %d).", settings.worker_concurrency)
