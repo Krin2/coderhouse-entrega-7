@@ -1,0 +1,25 @@
+﻿# Orquestador (mÃ³dulo 6)
+langgraph==1.2.20
+langchain==1.5.1
+langchain-openai==1.8.1
+langchain-core==1.8.3
+langchain-tavily==0.2.18
+pydantic==2.14.4
+python-dotenv==1.2.4
+
+# API y worker
+fastapi==0.168.3
+uvicorn==0.58.0
+langgraph-checkpoint-redis==0.7.0
+
+# Observabilidad (Arize Phoenix + OpenInference)
+arize-phoenix-otel==0.17.3
+openinference-instrumentation-langchain==0.1.94
+
+# Prueba de carga
+httpx==0.29.0
+
+# Pruebas
+pytest==9.2.0
+pytest-asyncio==1.5.0
+fakeredis==2.41.0

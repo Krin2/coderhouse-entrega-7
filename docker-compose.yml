@@ -1,0 +1,48 @@
+# Redis Stack (RediSearch + RedisJSON, que exige el checkpointer de LangGraph), Phoenix,
+# la API y el worker. Uso: docker compose up --build
+x-app: &app
+  build: .
+  env_file: .env
+  environment:
+    REDIS_URL: redis://redis:6379/0
+    PHOENIX_COLLECTOR_ENDPOINT: http://phoenix:6006
+  depends_on:
+    redis:
+      condition: service_healthy
+
+services:
+  redis:
+    image: redis/redis-stack-server:latest
+    ports: ["6379:6379"]
+    volumes: ["redis-data:/data"]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 3s
+      retries: 20
+
+  phoenix:
+    image: arizephoenix/phoenix:version-23.0.0
+    ports:
+      - "6006:6006"   # UI y colector OTLP/HTTP
+    volumes: ["phoenix-data:/mnt/data"]
+    environment:
+      PHOENIX_WORKING_DIR: /mnt/data
+      # Entorno local de práctica: sin login ni claves. En producción, activar la autenticación.
+      PHOENIX_ENABLE_AUTH: "false"
+      PHOENIX_SQL_DATABASE_LOGGING: "false"
+
+  api:
+    <<: *app
+    ports: ["8000:8000"]
+
+  worker:
+    <<: *app
+    command: ["python", "-m", "app.worker"]
+    environment:
+      REDIS_URL: redis://redis:6379/0
+      PHOENIX_COLLECTOR_ENDPOINT: http://phoenix:6006
+      WORKER_CONCURRENCY: "5"
+
+volumes:
+  redis-data:
+  phoenix-data:

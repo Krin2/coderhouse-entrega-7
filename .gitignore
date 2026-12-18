@@ -1,0 +1,15 @@
+# Credenciales
+.env
+.env.*
+!.env.example
+
+# Entorno virtual
+.venv/
+
+# Python
+__pycache__/
+*.py[cod]
+
+# Pytest y Jupyter
+.pytest_cache/
+.ipynb_checkpoints/
