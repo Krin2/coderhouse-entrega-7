@@ -17,7 +17,8 @@ cliente ──POST /tasks──▶ API (FastAPI) ──LPUSH──▶ Redis ◀�
 
 ```
 app/
-  main.py           FastAPI: POST /tasks, GET /tasks/{id}, POST /tasks/{id}/approve, GET /health
+  main.py           FastAPI: POST /tasks, GET /tasks/{id}, POST /tasks/{id}/approve, GET /health, GET / (UI)
+  static/index.html página para enviar tareas, ver su estado y aprobar (HTML + JS, sin dependencias)
   worker.py         consume la cola, ejecuta el grafo y actualiza el estado (incluye FAILED y timeout)
   graph.py          orquestador del M6 + nodos de acción crítica; recibe el checkpointer
   hitl.py           propose_action → approval (interrupt) → execute_action
@@ -26,7 +27,7 @@ app/
   settings.py       variables de entorno del servicio
   agents/ tools/ data/ state.py config.py     sistema multi-agente del módulo 6
 scripts/            load_test.py · phoenix_report.py · capture_screenshots.py
-tests/              57 pruebas (modelo guionado + fakeredis, sin costo ni red)
+tests/              58 pruebas (modelo guionado + fakeredis, sin costo ni red)
 screenshots/        evidencia del dashboard de Phoenix
 docker-compose.yml  redis-stack + phoenix + api + worker
 ```
@@ -109,6 +110,14 @@ docker compose up -d redis phoenix
 > Redis debe ser **Redis Stack** (RediSearch + RedisJSON): el checkpointer de LangGraph lo exige. Un Redis común no sirve. El compose usa `redis/redis-stack-server`.
 
 ## Probar la API
+
+### Desde el navegador
+
+Con la API levantada, abrí **http://localhost:8000/**: una página para enviar tareas, seguir su estado (se actualiza sola cada 2 s) y **aprobar o rechazar** las órdenes de reposición, mostrando la propuesta con su costo. Trae dos consultas de ejemplo: una recomendación y otra que dispara la aprobación humana. Los jobs enviados se recuerdan al recargar la página. También están Swagger (`/docs`) y un enlace a las trazas en Phoenix.
+
+![Página: job esperando aprobación](screenshots/08-ui-aprobacion-pendiente.png)
+
+### Desde la línea de comandos
 
 ```powershell
 # 1. Encolar: responde 202 con el job_id, sin esperar al agente
@@ -207,6 +216,8 @@ Las capturas se regeneran con `scripts/capture_screenshots.py` (opcional: `pip i
 | `05-metricas-costo.png` | Metrics: costo y tokens por modelo (`gpt-6-luna`); el tooltip del costo también está redondeado (`<$0.01`) |
 | `06-spans-llm-modelo-costo.png` | Llamadas al LLM con el modelo y el costo total que calcula Phoenix (`$0.01`, redondeado) |
 | `07-hitl-reanudacion-aprobada.png` | Traza de un job con aprobación humana: el grafo reanuda y ejecuta `execute_action` |
+| `08-ui-aprobacion-pendiente.png` | Página web: job en `WAITING_APPROVAL` con la orden propuesta y los botones Aprobar / Rechazar |
+| `09-ui-orden-emitida.png` | Página web: el mismo job tras aprobar, en `DONE` con la orden emitida |
 | `load_test.json` | Salida del script de carga (latencias medidas por el cliente) |
 
 El costo lo calcula Phoenix solo, a partir de los tokens de entrada y salida de cada span y de su tabla de precios por modelo; `gpt-6-luna` ya figura en ella, así que no hizo falta configurar precios. Si usás un modelo que Phoenix no conoce, el costo aparece vacío: se agrega en *Settings → Models* de Phoenix con su precio por millón de tokens.

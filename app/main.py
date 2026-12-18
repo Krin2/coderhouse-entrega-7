@@ -7,18 +7,24 @@ así que el event loop nunca se bloquea. El trabajo lo hace `app.worker` en otro
     GET  /tasks/{id}            → estado, resultado o error
     POST /tasks/{id}/approve    → decisión humana para un job en WAITING_APPROVAL
     GET  /health                → comprueba Redis
+    GET  /                      → página para enviar tareas, ver su estado y aprobar (app/static)
 """
 
 import uuid
 from contextlib import asynccontextmanager
+from pathlib import Path
 
 from fastapi import FastAPI, HTTPException, Request
+from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 from redis.asyncio import Redis
 from redis.exceptions import RedisError
 
 from app.redis_store import JobStore, Status
 from app.settings import load_service_settings
+
+
+STATIC_DIR = Path(__file__).resolve().parent / "static"
 
 
 class TaskRequest(BaseModel):
@@ -87,6 +93,10 @@ def create_app(store: JobStore | None = None) -> FastAPI:
             raise HTTPException(409, f"El job está en {current}; solo se aprueba en WAITING_APPROVAL.")
         await store.enqueue(job_id, kind="resume", decision=decision)
         return {"job_id": job_id, "status": Status.PENDING, "approved": body.approved}
+
+    @app.get("/", include_in_schema=False)
+    async def ui() -> FileResponse:
+        return FileResponse(STATIC_DIR / "index.html")
 
     @app.get("/health")
     async def health(request: Request) -> dict:

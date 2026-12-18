@@ -1,0 +1,249 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Agentes en producción</title>
+<link rel="icon" href="data:,">
+
+<style>
+  :root {
+    --bg: #f6f7f9; --card: #fff; --text: #1c2330; --muted: #667085; --line: #e2e5ea;
+    --accent: #4f46e5; --ok: #15803d; --warn: #b45309; --bad: #b91c1c;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #0f1218; --card: #181c25; --text: #e6e9ef; --muted: #98a2b3; --line: #2a303c; --accent: #818cf8; --ok: #4ade80; --warn: #fbbf24; --bad: #f87171; }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 15px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; }
+  main { max-width: 860px; margin: 0 auto; padding: 24px 16px 64px; }
+  h1 { font-size: 22px; margin: 0 0 4px; }
+  h2 { font-size: 15px; margin: 28px 0 10px; color: var(--muted); font-weight: 600; text-transform: uppercase; letter-spacing: .04em; }
+  p.sub { margin: 0 0 20px; color: var(--muted); }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 16px; }
+  textarea { width: 100%; min-height: 84px; resize: vertical; padding: 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); color: var(--text); font: inherit; }
+  textarea:focus, input:focus { outline: 2px solid var(--accent); outline-offset: 1px; }
+  input[type=text] { width: 100%; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); color: var(--text); font: inherit; }
+  button { font: inherit; cursor: pointer; border-radius: 8px; border: 1px solid var(--line); background: var(--card); color: var(--text); padding: 7px 14px; }
+  button:hover { border-color: var(--accent); }
+  button:disabled { opacity: .5; cursor: not-allowed; }
+  button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+  button.approve { background: var(--ok); border-color: var(--ok); color: #fff; }
+  button.reject { background: var(--bad); border-color: var(--bad); color: #fff; }
+  .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-top: 10px; }
+  .examples button { font-size: 13px; padding: 4px 10px; color: var(--muted); }
+  .job { margin-bottom: 12px; }
+  .job header { display: flex; gap: 10px; align-items: baseline; justify-content: space-between; flex-wrap: wrap; }
+  .job .q { font-weight: 600; margin: 0; flex: 1 1 300px; overflow-wrap: anywhere; }
+  .meta { color: var(--muted); font-size: 12px; font-family: ui-monospace, Consolas, monospace; margin-top: 2px; }
+  .badge { font-size: 12px; font-weight: 700; padding: 2px 9px; border-radius: 999px; border: 1px solid currentColor; white-space: nowrap; }
+  .PENDING, .RUNNING { color: var(--accent); }
+  .WAITING_APPROVAL { color: var(--warn); }
+  .DONE { color: var(--ok); }
+  .FAILED, .REJECTED { color: var(--bad); }
+  .RUNNING .dot, .PENDING .dot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: currentColor; margin-right: 6px; animation: pulse 1s infinite; }
+  @keyframes pulse { 50% { opacity: .2; } }
+  .result { margin-top: 12px; padding: 12px; border-radius: 8px; background: var(--bg); white-space: pre-wrap; overflow-wrap: anywhere; }
+  .result.error { border-left: 3px solid var(--bad); }
+  .approval { margin-top: 12px; padding: 12px; border: 1px solid var(--warn); border-radius: 8px; }
+  .approval h3 { margin: 0 0 8px; font-size: 14px; color: var(--warn); }
+  dl { display: grid; grid-template-columns: max-content 1fr; gap: 3px 14px; margin: 0 0 10px; }
+  dt { color: var(--muted); } dd { margin: 0; overflow-wrap: anywhere; }
+  .order { margin-top: 10px; font-size: 13px; color: var(--ok); }
+  .empty { color: var(--muted); text-align: center; padding: 24px; }
+  .toast { color: var(--bad); margin-top: 8px; min-height: 1.4em; }
+  footer { margin-top: 32px; color: var(--muted); font-size: 13px; }
+  footer a { color: var(--accent); }
+</style>
+</head>
+<body>
+<main>
+  <h1>Agentes en producción</h1>
+  <p class="sub">Enviá una tarea al sistema multi-agente. Se encola, la ejecuta un worker y acá ves el estado. Las órdenes de reposición esperan tu aprobación.</p>
+
+  <form id="form" class="card">
+    <textarea id="query" maxlength="2000" placeholder="Escribí la consulta…" required></textarea>
+    <div class="row examples" id="examples"></div>
+    <div class="row">
+      <button class="primary" id="send" type="submit">Enviar tarea</button>
+      <span class="meta" id="count"></span>
+    </div>
+    <div class="toast" id="toast" role="alert"></div>
+  </form>
+
+  <h2>Tareas</h2>
+  <div id="jobs"><div class="empty">Todavía no enviaste ninguna tarea.</div></div>
+
+  <footer>
+    <a href="/docs">API (Swagger)</a> · <a id="phoenix" href="http://localhost:6006" target="_blank" rel="noopener">Trazas en Phoenix</a>
+  </footer>
+</main>
+
+<script>
+"use strict";
+const EXAMPLES = [
+  ["Recomendación", "Investiga las ventas trimestrales y las reseñas de la cafetera Aroma X. Calcula el crecimiento y el sentimiento de las reseñas, y dime si conviene ampliar el stock."],
+  ["Con aprobación humana", "Analiza las ventas de la cafetera Aroma X y genera una orden de reposición de 100 unidades si conviene ampliar el stock."],
+];
+const TERMINAL = new Set(["DONE", "FAILED", "REJECTED"]);
+const STORAGE_KEY = "jobs";
+const MAX_JOBS = 20;
+const POLL_MS = 2000;
+
+const $ = (id) => document.getElementById(id);
+const jobs = new Map();           // job_id -> último estado conocido
+let order = loadIds();            // ids, el más nuevo primero
+const comments = new Map();       // job_id -> comentario escrito (sobrevive a los re-renders)
+
+function loadIds() {
+  try { return JSON.parse(localStorage.getItem(STORAGE_KEY)) || []; } catch { return []; }
+}
+function saveIds() { localStorage.setItem(STORAGE_KEY, JSON.stringify(order.slice(0, MAX_JOBS))); }
+
+// Todo lo que viene de la API se inserta con textContent, nunca como HTML.
+function el(tag, props = {}, ...children) {
+  const node = document.createElement(tag);
+  for (const [k, v] of Object.entries(props)) {
+    if (k === "class") node.className = v;
+    else if (k.startsWith("on")) node.addEventListener(k.slice(2), v);
+    else node[k] = v;
+  }
+  node.append(...children);
+  return node;
+}
+
+async function api(path, options) {
+  const response = await fetch(path, options);
+  const body = await response.json().catch(() => ({}));
+  if (!response.ok) {
+    const detail = Array.isArray(body.detail) ? body.detail.map((d) => d.msg).join("; ") : body.detail;
+    throw Object.assign(new Error(detail || `Error ${response.status}`), { status: response.status });
+  }
+  return body;
+}
+
+function money(n) { return Number(n).toLocaleString("es-AR", { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + " USD"; }
+
+function approvalPanel(job) {
+  const p = job.pending_approval.proposal;
+  const comment = el("input", { type: "text", placeholder: "Comentario (opcional)", maxLength: 500, value: comments.get(job.job_id) || "" });
+  comment.addEventListener("input", () => comments.set(job.job_id, comment.value));
+  const decide = (approved) => async (event) => {
+    const buttons = event.target.parentElement.querySelectorAll("button");
+    buttons.forEach((b) => (b.disabled = true));
+    try {
+      await api(`/tasks/${job.job_id}/approve`, {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ approved, comment: comment.value }),
+      });
+      comments.delete(job.job_id);
+      job.status = "PENDING";               // el worker lo reanuda; el polling sigue
+      render();
+      poll();
+    } catch (error) {
+      buttons.forEach((b) => (b.disabled = false));
+      toast(error.message);
+    }
+  };
+  return el("div", { class: "approval" },
+    el("h3", {}, "⏸ Requiere aprobación humana"),
+    el("p", { style: "margin:0 0 8px" }, job.pending_approval.reason),
+    el("dl", {},
+      el("dt", {}, "Producto"), el("dd", {}, p.product),
+      el("dt", {}, "Cantidad"), el("dd", {}, `${p.quantity} unidades`),
+      el("dt", {}, "Costo unitario"), el("dd", {}, money(p.unit_cost_usd)),
+      el("dt", {}, "Costo total"), el("dd", {}, money(p.total_cost_usd)),
+      el("dt", {}, "Plazo proveedor"), el("dd", {}, p.supplier_lead_days ? `${p.supplier_lead_days} días` : "—"),
+      el("dt", {}, "Motivo"), el("dd", {}, p.rationale),
+    ),
+    comment,
+    el("div", { class: "row" },
+      el("button", { class: "approve", onclick: decide(true) }, "Aprobar y ejecutar"),
+      el("button", { class: "reject", onclick: decide(false) }, "Rechazar"),
+    ),
+  );
+}
+
+function jobCard(job) {
+  const active = job.status === "PENDING" || job.status === "RUNNING";
+  const card = el("article", { class: "card job" },
+    el("header", {},
+      el("div", { style: "flex:1 1 300px" },
+        el("p", { class: "q" }, job.query || "(consulta)"),
+        el("div", { class: "meta" }, job.job_id)),
+      el("span", { class: `badge ${job.status}` }, active ? el("span", { class: "dot" }) : "", job.status),
+    ),
+  );
+  if (job.status === "WAITING_APPROVAL" && job.pending_approval) card.append(approvalPanel(job));
+  if (job.result) card.append(el("div", { class: "result" }, job.result));
+  if (job.error) card.append(el("div", { class: "result error" }, job.error));
+  if (job.order) card.append(el("div", { class: "order" }, `Orden ${job.order.order_id} ${job.order.status}: ${job.order.quantity} × ${job.order.product} = ${money(job.order.total_cost_usd)}`));
+  return card;
+}
+
+function render() {
+  const box = $("jobs");
+  // No se vuelve a dibujar mientras alguien escribe un comentario: se perdería el foco.
+  if (box.contains(document.activeElement) && document.activeElement.tagName === "INPUT") return;
+  box.replaceChildren();
+  const known = order.filter((id) => jobs.has(id));
+  if (!known.length) { box.append(el("div", { class: "empty" }, "Todavía no enviaste ninguna tarea.")); return; }
+  for (const id of known) box.append(jobCard(jobs.get(id)));
+}
+
+function toast(message) { $("toast").textContent = message || ""; }
+
+let polling = false;
+async function poll() {
+  if (polling) return;
+  polling = true;
+  try {
+    for (const id of [...order]) {
+      const known = jobs.get(id);
+      if (known && TERMINAL.has(known.status)) continue;
+      try {
+        jobs.set(id, await api(`/tasks/${id}`));
+      } catch (error) {
+        if (error.status === 404) { order = order.filter((x) => x !== id); jobs.delete(id); saveIds(); }
+      }
+    }
+    render();
+  } finally { polling = false; }
+}
+
+$("form").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  toast("");
+  const query = $("query").value.trim();
+  if (query.length < 3) { toast("La consulta debe tener al menos 3 caracteres."); return; }
+  $("send").disabled = true;
+  try {
+    const { job_id } = await api("/tasks", {
+      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ query }),
+    });
+    order.unshift(job_id);
+    order = order.slice(0, MAX_JOBS);
+    saveIds();
+    jobs.set(job_id, { job_id, query, status: "PENDING" });
+    $("query").value = "";
+    updateCount();
+    render();
+    poll();
+  } catch (error) {
+    toast(error.message);
+  } finally { $("send").disabled = false; }
+});
+
+function updateCount() { $("count").textContent = `${$("query").value.length}/2000`; }
+$("query").addEventListener("input", updateCount);
+
+for (const [label, text] of EXAMPLES) {
+  $("examples").append(el("button", { type: "button", onclick: () => { $("query").value = text; updateCount(); $("query").focus(); } }, label));
+}
+$("phoenix").href = `${location.protocol}//${location.hostname}:6006`;
+
+poll();
+setInterval(poll, POLL_MS);
+</script>
+</body>
+</html>

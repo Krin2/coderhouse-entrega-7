@@ -66,6 +66,18 @@ async def test_post_returns_job_id_and_enqueues_without_running_anything(client,
     assert await store.queue_length() == 1
 
 
+async def test_ui_page_is_served_and_talks_to_the_api(client):
+    response = await client.get("/")
+
+    assert response.status_code == 200
+    assert response.headers["content-type"].startswith("text/html")
+    page = response.text
+    for endpoint in ("/tasks", "/approve", "WAITING_APPROVAL"):
+        assert endpoint in page
+    assert "innerHTML" not in page  # lo que viene de la API se inserta como texto, no como HTML
+    assert "/" not in (await client.get("/openapi.json")).json()["paths"]  # la página no ensucia el esquema
+
+
 async def test_validation_and_unknown_job(client):
     assert (await client.post("/tasks", json={"query": ""})).status_code == 422
     assert (await client.get("/tasks/nope")).status_code == 404
